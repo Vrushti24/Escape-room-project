@@ -1,7 +1,55 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
-body { font-family: 'Segoe UI', Arial, sans-serif; background: #F4F6F9; color: #222; }
-button { cursor: pointer; border: none; border-radius: 6px; padding: 8px 16px; font-size: 14px; }
-input, select { border: 1px solid #ccc; border-radius: 6px; padding: 8px 12px; font-size: 14px; width: 100%; }
-h1 { color: #1E3A5F; margin-bottom: 20px; }
-h2 { color: #2C3E50; margin-bottom: 14px; }
-h3 { color: #2C3E50; margin-bottom: 10px; }
+
+body {
+  font-family: 'Segoe UI', Arial, sans-serif;
+  background: #0a0a14;
+  color: #c9b8ff;
+  min-height: 100vh;
+}
+
+h1 { font-size: 24px; font-weight: 600; color: #e8e0ff; margin-bottom: 20px; }
+h2 { font-size: 18px; font-weight: 600; color: #c9b8ff; margin-bottom: 14px; }
+h3 { font-size: 15px; font-weight: 600; color: #a090e0; margin-bottom: 10px; }
+
+input, select, textarea {
+  background: #0d0d1e;
+  border: 1px solid #2d2d4e;
+  border-radius: 6px;
+  padding: 9px 13px;
+  font-size: 14px;
+  color: #c9b8ff;
+  width: 100%;
+  outline: none;
+  transition: border-color 0.2s;
+}
+input::placeholder { color: #3d3d5e; }
+input:focus, select:focus { border-color: #8b7cf8; }
+select option { background: #13132a; color: #c9b8ff; }
+
+button { cursor: pointer; border: none; border-radius: 6px; padding: 9px 18px; font-size: 14px; font-family: inherit; transition: opacity 0.15s, transform 0.1s; }
+button:hover { opacity: 0.88; }
+button:active { transform: scale(0.97); }
+
+label { font-size: 11px; color: #7070a0; margin-bottom: 4px; display: block; letter-spacing: 0.5px; text-transform: uppercase; }
+
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: #0a0a14; }
+::-webkit-scrollbar-thumb { background: #2d2d4e; border-radius: 3px; }
+
+@keyframes flicker {
+  0%,100% { opacity: 0.8; transform: scale(0.9) rotate(-3deg); }
+  50%      { opacity: 1;   transform: scale(1.1) rotate(3deg); }
+}
+@keyframes pulse {
+  0%,100% { opacity: 1; }
+  50%      { opacity: 0.4; }
+}
+@keyframes shake {
+  0%,100% { transform: translateX(0); }
+  25%      { transform: translateX(-6px); }
+  75%      { transform: translateX(6px); }
+}
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
