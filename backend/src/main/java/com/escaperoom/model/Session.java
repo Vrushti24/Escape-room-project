@@ -56,4 +56,6 @@ public class Session {
     public void setStartTime(LocalDateTime t)         { this.startTime = t; }
     public void setEndTime(LocalDateTime t)           { this.endTime = t; }
     public void setGmHintMessage(String msg)          { this.gmHintMessage = msg; }
+    public int getAutoHintsSentForCurrentPuzzle()       { return autoHintsSentForCurrentPuzzle; }
+    public void setAutoHintsSentForCurrentPuzzle(int i) { this.autoHintsSentForCurrentPuzzle = i; }
 }
