@@ -2,6 +2,8 @@ package com.escaperoom.controller;
 
 import com.escaperoom.enums.DifficultyLevel;
 import com.escaperoom.model.Room;
+import com.escaperoom.patterns.prototype.RoomPrototype;
+import com.escaperoom.repository.RoomRepository;
 import com.escaperoom.service.RoomService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -13,9 +15,13 @@ import java.util.List;
 public class RoomController {
 
     private final RoomService roomService;
+    private final RoomPrototype roomPrototype;
+    private final RoomRepository roomRepository;
 
-    public RoomController(RoomService roomService) {
+    public RoomController(RoomService roomService, RoomPrototype roomPrototype, RoomRepository roomRepository) {
         this.roomService = roomService;
+        this.roomPrototype = roomPrototype;
+        this.roomRepository = roomRepository;
     }
 
     @GetMapping
@@ -31,15 +37,19 @@ public class RoomController {
     @PostMapping
     public ResponseEntity<Room> createRoom(@RequestBody CreateRoomRequest request) {
         Room room = roomService.createRoom(
-                request.theme(),
-                request.description(),
-                request.difficulty(),
-                request.timeLimitMinutes(),
-                request.maxHints(),
-                request.puzzles(),
-                request.devices()
+                request.theme(), request.description(), request.difficulty(),
+                request.timeLimitMinutes(), request.maxHints(),
+                request.puzzles(), request.devices()
         );
         return ResponseEntity.ok(room);
+    }
+
+    /** PROTOTYPE PATTERN — clone an existing room with a new theme */
+    @PostMapping("/{id}/clone")
+    public ResponseEntity<Room> cloneRoom(@PathVariable Long id, @RequestBody CloneRequest request) {
+        Room original = roomService.getRoomById(id);
+        Room cloned = roomPrototype.clone(original, request.newTheme());
+        return ResponseEntity.ok(roomRepository.save(cloned));
     }
 
     @DeleteMapping("/{id}")
@@ -49,12 +59,10 @@ public class RoomController {
     }
 
     public record CreateRoomRequest(
-            String theme,
-            String description,
-            DifficultyLevel difficulty,
-            int timeLimitMinutes,
-            int maxHints,
+            String theme, String description, DifficultyLevel difficulty,
+            int timeLimitMinutes, int maxHints,
             List<RoomService.PuzzleRequest> puzzles,
-            List<RoomService.DeviceRequest> devices
-    ) {}
+            List<RoomService.DeviceRequest> devices) {}
+
+    public record CloneRequest(String newTheme) {}
 }

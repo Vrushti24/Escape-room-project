@@ -6,6 +6,7 @@ import com.escaperoom.enums.RoomState;
 import com.escaperoom.model.Puzzle;
 import com.escaperoom.model.Room;
 import com.escaperoom.model.Session;
+import com.escaperoom.patterns.facade.GameFacade;
 import com.escaperoom.patterns.observer.EventManager;
 import com.escaperoom.patterns.observer.GameEvent;
 import com.escaperoom.patterns.observer.GMDashboardListener;
@@ -30,11 +31,20 @@ public class SessionService {
     private final GMDashboardListener gmListener;
     private final PlayerInterfaceListener playerListener;
     private final DifficultyStrategyFactory strategyFactory;
+    private final GameFacade gameFacade;
+    private final AutoHintService autoHintService;
+    private final AnalyticsService analyticsService;
 
-    public SessionService(SessionRepository sessionRepository, PuzzleRepository puzzleRepository,
-                      RoomService roomService, EventManager eventManager,
-                      GMDashboardListener gmListener, PlayerInterfaceListener playerListener,
-                      DifficultyStrategyFactory strategyFactory) {
+    public SessionService(SessionRepository sessionRepository,
+                          PuzzleRepository puzzleRepository,
+                          RoomService roomService,
+                          EventManager eventManager,
+                          GMDashboardListener gmListener,
+                          PlayerInterfaceListener playerListener,
+                          DifficultyStrategyFactory strategyFactory,
+                          GameFacade gameFacade,
+                          AutoHintService autoHintService,
+                          AnalyticsService analyticsService) {
         this.sessionRepository = sessionRepository;
         this.puzzleRepository = puzzleRepository;
         this.roomService = roomService;
@@ -42,20 +52,17 @@ public class SessionService {
         this.gmListener = gmListener;
         this.playerListener = playerListener;
         this.strategyFactory = strategyFactory;
+        this.gameFacade = gameFacade;
+        this.autoHintService = autoHintService;
+        this.analyticsService = analyticsService;
     }
 
-    /**
-     * Start a new session for a room.
-     * Singleton GameEngine tracks it. Observer listeners subscribed here.
-     */
     public Session startSession(Long roomId, DifficultyLevel difficulty) {
         Room room = roomService.getRoomById(roomId);
 
-        // Subscribe listeners (Observer pattern)
         eventManager.subscribe(gmListener);
         eventManager.subscribe(playerListener);
 
-        // Apply Strategy pattern — set hints/time based on difficulty
         DifficultyStrategy strategy = strategyFactory.getStrategy(difficulty);
 
         Session session = new Session();
@@ -64,7 +71,6 @@ public class SessionService {
         session.setState(RoomState.RUNNING);
         session.setStartTime(LocalDateTime.now());
 
-        // Activate first puzzle
         List<Puzzle> puzzles = puzzleRepository.findByRoomIdOrderByOrderIndexAsc(roomId);
         if (!puzzles.isEmpty()) {
             puzzles.get(0).setState(PuzzleState.ACTIVE);
@@ -72,11 +78,9 @@ public class SessionService {
         }
 
         Session saved = sessionRepository.save(session);
-
-        // Register with Singleton GameEngine
         GameEngine.getInstance().registerSession(saved);
+        autoHintService.recordPuzzleStart(saved.getId());
 
-        // Fire event (Observer)
         eventManager.notify(new GameEvent(
                 GameEvent.EventType.SESSION_STARTED,
                 saved.getId(),
@@ -87,139 +91,62 @@ public class SessionService {
         return saved;
     }
 
-    /**
-     * Player submits an answer.
-     * Uses State pattern — puzzle must be ACTIVE to be attempted.
-     * On success, fires Observer event and activates next puzzle.
-     */
+    /** Uses GameFacade (Facade pattern) — one call handles everything */
     public boolean submitAnswer(Long sessionId, Long puzzleId, String answer) {
         Session session = getSessionById(sessionId);
 
-        if (session.getState() != RoomState.RUNNING) {
+        if (session.getState() != RoomState.RUNNING)
             throw new RuntimeException("Session is not running.");
-        }
 
         Puzzle puzzle = puzzleRepository.findById(puzzleId)
                 .orElseThrow(() -> new RuntimeException("Puzzle not found"));
 
-        // State check
-        if (puzzle.getState() == PuzzleState.LOCKED) {
-            throw new RuntimeException("This puzzle is still locked.");
-        }
-        if (puzzle.getState() == PuzzleState.SOLVED) {
-            throw new RuntimeException("Puzzle already solved.");
-        }
-
-        puzzle.setState(PuzzleState.ATTEMPTING);
-
-        boolean correct = puzzle.validate(answer);
+        boolean correct = gameFacade.solvePuzzle(session, puzzle.getId(), answer);
 
         if (correct) {
-            puzzle.markSolved();
-            puzzleRepository.save(puzzle);
-
-            // Activate next puzzle
-            List<Puzzle> puzzles = puzzleRepository.findByRoomIdOrderByOrderIndexAsc(session.getRoom().getId());
-            int nextIndex = puzzle.getOrderIndex() + 1;
-
-            if (nextIndex < puzzles.size()) {
-                Puzzle next = puzzles.get(nextIndex);
-                next.activate();
-                puzzleRepository.save(next);
-                session.setCurrentPuzzleIndex(nextIndex);
-
-                eventManager.notify(new GameEvent(
-                        GameEvent.EventType.PUZZLE_SOLVED,
-                        sessionId,
-                        "Puzzle solved: " + puzzle.getTitle() + ". Next: " + next.getTitle(),
-                        puzzle
-                ));
-            } else {
-                // All puzzles solved — session complete
-                session.setState(RoomState.COMPLETED);
-                session.setEndTime(LocalDateTime.now());
-                GameEngine.getInstance().removeSession(sessionId);
-
-                eventManager.notify(new GameEvent(
-                        GameEvent.EventType.SESSION_COMPLETED,
-                        sessionId,
-                        "Room escaped! All puzzles solved.",
-                        session
-                ));
+            autoHintService.recordPuzzleStart(sessionId);
+            Session updated = getSessionById(sessionId);
+            if (updated.getState() == RoomState.COMPLETED) {
+                analyticsService.recordSession(sessionId);
+                autoHintService.clearSession(sessionId);
             }
-            sessionRepository.save(session);
-        } else {
-            puzzle.setState(PuzzleState.ACTIVE);
-            puzzleRepository.save(puzzle);
-
-            eventManager.notify(new GameEvent(
-                    GameEvent.EventType.PUZZLE_FAILED,
-                    sessionId,
-                    "Wrong answer for: " + puzzle.getTitle(),
-                    puzzle
-            ));
         }
 
         return correct;
     }
 
-    /**
-     * GM sends a hint to players manually.
-     */
     public void sendHint(Long sessionId, String hintMessage) {
         Session session = getSessionById(sessionId);
         session.setGmHintMessage(hintMessage);
+        session.setHintsUsed(session.getHintsUsed() + 1);
         sessionRepository.save(session);
-
         eventManager.notify(new GameEvent(
-                GameEvent.EventType.HINT_SENT,
-                sessionId,
-                hintMessage,
-                null
-        ));
+                GameEvent.EventType.HINT_SENT, sessionId, hintMessage, null));
     }
 
-    /**
-     * GM pauses the session.
-     */
     public Session pauseSession(Long sessionId) {
         Session session = getSessionById(sessionId);
         session.setState(RoomState.PAUSED);
         sessionRepository.save(session);
-
         eventManager.notify(new GameEvent(
-                GameEvent.EventType.SESSION_PAUSED,
-                sessionId,
-                "Session paused by Game Master.",
-                null
-        ));
+                GameEvent.EventType.SESSION_PAUSED, sessionId, "Session paused by Game Master.", null));
         return session;
     }
 
-    /**
-     * GM resumes a paused session.
-     */
     public Session resumeSession(Long sessionId) {
         Session session = getSessionById(sessionId);
         session.setState(RoomState.RUNNING);
         return sessionRepository.save(session);
     }
 
-    /**
-     * GM switches difficulty mid-session using Strategy pattern.
-     */
     public Session changeDifficulty(Long sessionId, DifficultyLevel newDifficulty) {
         Session session = getSessionById(sessionId);
         session.setDifficulty(newDifficulty);
         sessionRepository.save(session);
-
         DifficultyStrategy strategy = strategyFactory.getStrategy(newDifficulty);
         eventManager.notify(new GameEvent(
-                GameEvent.EventType.DIFFICULTY_CHANGED,
-                sessionId,
-                "Difficulty changed to: " + strategy.getDescription(),
-                null
-        ));
+                GameEvent.EventType.DIFFICULTY_CHANGED, sessionId,
+                "Difficulty changed to: " + strategy.getDescription(), null));
         return session;
     }
 
@@ -228,11 +155,6 @@ public class SessionService {
                 .orElseThrow(() -> new RuntimeException("Session not found: " + id));
     }
 
-    public List<String> getGMEventLog() {
-        return gmListener.getEventLog();
-    }
-
-    public List<String> getPlayerNotifications() {
-        return playerListener.getNotifications();
-    }
+    public List<String> getGMEventLog()          { return gmListener.getEventLog(); }
+    public List<String> getPlayerNotifications() { return playerListener.getNotifications(); }
 }
